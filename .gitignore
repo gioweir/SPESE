@@ -1,7 +1,0 @@
-*.csv
-*.xls
-*.xlsx
-input/
-output/
-storico/
-__pycache__/
