@@ -216,7 +216,6 @@ def elabora(cartella, ana_df=None):
     df = df[df["Tipo operazione"].isin(TIPI_OK)]
     df = df.sort_values(["Data BUY", "Piattaforma"], na_position="last").reset_index(drop=True)
     non_mappati = df[~df["_ana"]] if ana else df.iloc[0:0]
-    senza = (~df["_ana"]) if (ana and SENZA_RIFERIMENTO == "svuota") else pd.Series(False, index=df.index)
     note = []
     for _, r in df.iterrows():
         m = []
@@ -229,8 +228,7 @@ def elabora(cartella, ana_df=None):
         note.append(", ".join(m))
     df["Da completare"] = note
     finale = df[COLONNE + EXTRA + ["Da completare"]].copy()
-    finale.loc[senza, "Da completare"] = "non in anagrafica: colonne lasciate vuote"
-    finale.loc[senza, COLONNE] = None
+    finale["_rosso"] = (~df["_ana"]) if ana else False
     mancanti, visti = [], set()
     for _, r in non_mappati.iterrows():
         k = r["ISIN"] or s(r["Descrizione originale"])[:70]
@@ -243,21 +241,26 @@ def elabora(cartella, ana_df=None):
 
 
 def excel_bytes(finale):
+    cols = ["Name", "Data BUY", "Qty", "Val Op", "Piattaforma"]
+    out = finale[cols].copy()
+    out["Data BUY"] = pd.to_datetime(out["Data BUY"], errors="coerce").dt.date
+    rosso = finale["_rosso"].astype(bool)
+    ordine = pd.to_datetime(finale["Data BUY"], errors="coerce").argsort(kind="stable").values
+    out, rosso = out.iloc[ordine].reset_index(drop=True), rosso.iloc[ordine].reset_index(drop=True)
     buf = io.BytesIO()
-    with pd.ExcelWriter(buf, engine="openpyxl", datetime_format="DD/MM/YYYY",
-                        date_format="DD/MM/YYYY") as w:
-        finale.to_excel(w, sheet_name="Investimenti", index=False)
+    with pd.ExcelWriter(buf, engine="openpyxl") as w:
+        out.to_excel(w, sheet_name="Investimenti", index=False)
         ws = w.sheets["Investimenti"]
         giallo = PatternFill("solid", start_color="FFD966", end_color="FFD966")
-        for cell in ws[1][:6]:
-            cell.fill = giallo
-            cell.font = Font(bold=True)
-        for row in ws.iter_rows(min_row=2, min_col=2, max_col=2):
-            row[0].number_format = "DD/MM/YYYY"
-        for row in ws.iter_rows(min_row=2, min_col=4, max_col=4):
-            row[0].number_format = '#,##0.00 "\u20ac"'
-        for col in ws.columns:
-            ws.column_dimensions[col[0].column_letter].width = min(
-                max(len(str(c.value or "")) for c in col) + 2, 60)
+        for c in ws[1]:
+            c.fill = giallo
+            c.font = Font(bold=True)
+        for r in range(2, len(out) + 2):
+            ws.cell(row=r, column=2).number_format = "DD/MM/YYYY"
+            ws.cell(row=r, column=4).number_format = '"\u20ac "#,##0'
+            if rosso.iloc[r - 2]:
+                ws.cell(row=r, column=1).font = Font(color="FF0000")
+        for col, w_ in zip("ABCDE", (40, 12, 8, 12, 16)):
+            ws.column_dimensions[col].width = w_
         ws.freeze_panes = "A2"
     return buf.getvalue()
