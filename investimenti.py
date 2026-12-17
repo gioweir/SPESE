@@ -4,6 +4,7 @@ import warnings
 from pathlib import Path
 
 import pandas as pd
+from ingest import a_roma
 from openpyxl.styles import Font, PatternFill
 
 warnings.filterwarnings("ignore", message="Data Validation extension")
@@ -96,7 +97,7 @@ def data_tr(r):
     t = pd.to_datetime(s(r.get("datetime")), utc=True, errors="coerce")
     if pd.isna(t):
         return pd.NaT
-    return t.tz_convert("Europe/Rome").tz_localize(None).normalize()
+    return a_roma(t).normalize()
 
 
 def leggi_directa(p):

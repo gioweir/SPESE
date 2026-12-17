@@ -5,6 +5,25 @@ import pandas as pd
 BASE = os.path.dirname(os.path.abspath(__file__))
 FUSO = "Europe/Rome"
 
+
+def _ultima_domenica(anno, mese):
+    d = pd.Timestamp(year=anno, month=mese, day=31 if mese in (3, 10) else 30, hour=1)
+    return d - pd.Timedelta(days=(d.weekday() + 1) % 7)
+
+
+def a_roma(valori):
+    """Converte date UTC (Series o Timestamp) in ora di Roma senza fuso. Non richiede tzdata."""
+    scalare = not isinstance(valori, pd.Series)
+    s = pd.Series([valori]) if scalare else valori
+    s = pd.to_datetime(s, utc=True).dt.tz_localize(None)
+    out = s.copy()
+    for anno in s.dropna().dt.year.unique():
+        inizio, fine = _ultima_domenica(int(anno), 3), _ultima_domenica(int(anno), 10)
+        estate = (s >= inizio) & (s < fine) & (s.dt.year == anno)
+        out = out.where(~(s.dt.year == anno), s + pd.Timedelta(hours=1))
+        out = out.where(~estate, s + pd.Timedelta(hours=2))
+    return out.iloc[0] if scalare else out
+
 COLONNE_STANDARD = ["data", "banca", "importo", "valuta", "descrizione_originale", "categoria_banca"]
 COLONNE_OUTPUT = ["data", "banca", "importo", "valuta", "descrizione_originale",
                   "cluster1", "cluster2", "conf", "fonte", "giro", "rivedere", "file"]
@@ -20,7 +39,7 @@ def parse_data(serie):
     if pd.api.types.is_datetime64_any_dtype(s):
         out = pd.to_datetime(s)
         if getattr(out.dt, "tz", None) is not None:
-            out = out.dt.tz_convert(FUSO).dt.tz_localize(None)
+            out = a_roma(out)
         return out.dt.normalize()
 
     s = s.astype(str).str.strip()
@@ -31,7 +50,7 @@ def parse_data(serie):
 
     if iso_tz.any():
         t = pd.to_datetime(s[iso_tz], errors="coerce", utc=True, format="ISO8601")
-        out[iso_tz] = t.dt.tz_convert(FUSO).dt.tz_localize(None).astype("datetime64[ns]")
+        out[iso_tz] = a_roma(t).astype("datetime64[ns]")
     if iso.any():
         out[iso] = pd.to_datetime(s[iso], errors="coerce", format="ISO8601").astype("datetime64[ns]")
     if resto.any():
@@ -187,7 +206,8 @@ def leggi_trade_republic(percorso):
     vuoto = pd.Series("", index=d.index)
     nome = d["name"].fillna("").str.strip() if "name" in d.columns else vuoto
     descr = d["description"].fillna("").str.strip() if "description" in d.columns else vuoto
-    base = nome.where(nome != "", descr)
+    base = pd.Series([n if (d == "" or d.lower() in n.lower()) else (d if (n == "" or n.lower() in d.lower()) else f"{n} {d}")
+                      for n, d in zip(nome, descr)], index=d.index)
     ctp = d["counterparty_name"].fillna("").str.strip() if "counterparty_name" in d.columns else vuoto
     desc = pd.Series([b if (c == "" or c.lower() in b.lower()) else f"{b} {c}".strip()
                       for b, c in zip(base, ctp)], index=d.index)
