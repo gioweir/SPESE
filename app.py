@@ -82,53 +82,62 @@ with st.sidebar:
 
 BANCHE = [("credem", "Credem"), ("directa", "Directa"), ("revolut", "Revolut"),
           ("trade", "Trade Republic"), ("fineco", "Fineco")]
+BANCHE_INV = ("fineco", "directa", "trade")
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+nomi = dict(BANCHE)
 
-st.subheader("1. Carica tutte le estrazioni in un colpo solo")
-st.caption("Seleziona o trascina insieme i file di tutte le banche. Il nome di ogni file deve contenere "
-           "il nome della banca: credem, directa, revolut, trade, fineco.")
-up = st.file_uploader("Estrazioni bancarie", type=["csv", "xlsx", "xls"], accept_multiple_files=True,
-                      label_visibility="collapsed")
+tab_s, tab_i = st.tabs(["Spese", "Investimenti"])
 
-st.subheader("2. Elabora")
-if st.button("Classifica spese e investimenti", type="primary", disabled=not up):
-    files = [(f.name, f.getvalue()) for f in up]
-    df, stato = motore.leggi_banche(files)
-    df = motore.classifica_df(df, R["frasi"])
-    d = tempfile.mkdtemp()
-    for nome, dati in files:
-        if motore.riconosci_banca(nome):
-            with open(os.path.join(d, nome), "wb") as o:
-                o.write(dati)
-    inv = investimenti.elabora(d, R["ana"])
-    st.session_state["ris"] = (df, stato, inv)
+with tab_s:
+    st.caption("Carica insieme le estrazioni di tutti i conti. Il nome di ogni file deve contenere la banca: "
+               "credem, directa, revolut, trade, fineco.")
+    up_s = st.file_uploader("Estrazioni dei conti", type=["csv", "xlsx", "xls"],
+                            accept_multiple_files=True, key="up_s")
+    if st.button("Classifica spese", type="primary", disabled=not up_s):
+        df, stato = motore.leggi_banche([(f.name, f.getvalue()) for f in up_s])
+        st.session_state["spese"] = (motore.classifica_df(df, R["frasi"]), stato)
+    if "spese" in st.session_state:
+        df, stato = st.session_state["spese"]
+        righe = []
+        for s_ in stato:
+            ok = not s_["errore"]
+            sub = df[df["file"] == s_["file"]] if (ok and len(df)) else df.iloc[0:0]
+            righe.append({"Banca": nomi.get(s_["chiave"], "?"), "File": s_["file"],
+                          "Movimenti letti": s_["righe"],
+                          "Classificati": int((sub["fonte"] != "").sum()),
+                          "Senza regola": int((sub["fonte"] == "").sum()),
+                          "Esito": "OK" if ok else "ERRORE: " + s_["errore"]})
+        st.dataframe(pd.DataFrame(righe), hide_index=True, use_container_width=True)
+        mancanti = [n for k, n in BANCHE if k not in {s_["chiave"] for s_ in stato}]
+        if mancanti:
+            st.info("Non caricati: " + ", ".join(mancanti))
+        if len(df):
+            st.download_button("Scarica spese.xlsx", motore.excel_bytes(df), "spese.xlsx", XLSX)
 
-if "ris" in st.session_state:
-    df, stato, (fin, log_inv, manc) = st.session_state["ris"]
-    st.subheader("Esito")
-    nomi = dict(BANCHE)
-    righe = []
-    for s_ in stato:
-        sub = df[df["file"] == s_["file"]] if len(df) else df
-        ok = not s_["errore"]
-        righe.append({
-            "Banca": nomi.get(s_["chiave"], "?"), "File": s_["file"],
-            "Movimenti letti": s_["righe"],
-            "Classificati": int((sub["fonte"] != "").sum()) if ok and len(sub) else 0,
-            "Senza regola": int((sub["fonte"] == "").sum()) if ok and len(sub) else 0,
-            "Esito": "OK" if ok else "ERRORE: " + s_["errore"]})
-    st.dataframe(pd.DataFrame(righe), hide_index=True, use_container_width=True)
-    mancanti = [nome for k, nome in BANCHE if k not in {s_["chiave"] for s_ in stato}]
-    if mancanti:
-        st.info("Non caricati: " + ", ".join(mancanti))
-
-    if len(df):
-        st.download_button("Scarica spese.xlsx", motore.excel_bytes(df), "spese.xlsx",
-                           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-    if fin is not None:
-        st.write("Investimenti: " + "; ".join(l for l in log_inv if not l.startswith("MANCA")))
-        st.download_button("Scarica investimenti.xlsx", investimenti.excel_bytes(fin), "investimenti.xlsx",
-                           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-        if manc:
-            st.warning(f"{len(manc)} strumenti non presenti in anagrafica (colonne lasciate vuote)")
-    elif any(s_["chiave"] in ("fineco", "directa", "trade") for s_ in stato):
-        st.warning("Investimenti: nessuna riga trovata. " + "; ".join(log_inv))
+with tab_i:
+    st.caption("Carica insieme le estrazioni di Fineco, Directa e Trade Republic (nome file con fineco, directa, trade).")
+    up_i = st.file_uploader("Estrazioni investimenti", type=["csv", "xlsx", "xls"],
+                            accept_multiple_files=True, key="up_i")
+    if st.button("Classifica investimenti", type="primary", disabled=not up_i):
+        d = tempfile.mkdtemp()
+        ignorati = []
+        for f in up_i:
+            if motore.riconosci_banca(f.name) in BANCHE_INV:
+                with open(os.path.join(d, f.name), "wb") as o:
+                    o.write(f.getvalue())
+            else:
+                ignorati.append(f.name)
+        st.session_state["inv"] = (investimenti.elabora(d, R["ana"]), ignorati)
+    if "inv" in st.session_state:
+        (fin, log, manc), ignorati = st.session_state["inv"]
+        for l in log:
+            st.write(("OK: " if l.startswith(("OK", "Directa", "Fineco", "Trade")) else "") + l)
+        if ignorati:
+            st.info("File non usati per gli investimenti: " + ", ".join(ignorati))
+        if fin is None:
+            st.warning("Nessuna riga di investimento trovata.")
+        else:
+            st.download_button("Scarica investimenti.xlsx", investimenti.excel_bytes(fin),
+                               "investimenti.xlsx", XLSX)
+            if manc:
+                st.warning(f"{len(manc)} strumenti non presenti in anagrafica: nome scritto in rosso nel file")
