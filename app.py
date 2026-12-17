@@ -32,7 +32,7 @@ def carica_da_google():
     lis = motore.leggi_csv(scarica(url_csv("Liste", 0)))
     ana = None
     try:
-        a = pd.read_csv(io.StringIO(scarica(url_csv("Anagrafica", 1))), dtype=str)
+        a = pd.read_csv(io.StringIO(scarica(url_csv("ISIN", 1))), dtype=str)
         if {"NOME", "ISIN"} <= {str(c).strip().upper() for c in a.columns}:
             ana = a
     except Exception:
@@ -131,7 +131,7 @@ with tab_i:
     if "inv" in st.session_state:
         (fin, log, manc), ignorati = st.session_state["inv"]
         for l in log:
-            st.write(("OK: " if l.startswith(("OK", "Directa", "Fineco", "Trade")) else "") + l)
+            st.write(l)
         if ignorati:
             st.info("File non usati per gli investimenti: " + ", ".join(ignorati))
         if fin is None:
