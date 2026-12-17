@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Portale spese e investimenti</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@stlite/browser/build/stlite.css" />
+  <script type="module" src="https://cdn.jsdelivr.net/npm/@stlite/browser/build/stlite.js"></script>
+</head>
+<body>
+  <streamlit-app src="./app.py">
+    <app-file name="ingest.py" url="./ingest.py"></app-file>
+    <app-file name="motore.py" url="./motore.py"></app-file>
+    <app-file name="investimenti.py" url="./investimenti.py"></app-file>
+    <app-requirements>
+pandas
+openpyxl
+    </app-requirements>
+  </streamlit-app>
+</body>
+</html>
