@@ -1,6 +1,7 @@
 import io, os, re, tempfile, contextlib
 import pandas as pd
-from ingest import carica, a_template, pulisci, salva_excel
+from openpyxl.styles import Font
+from ingest import LETTORI, COLONNE_STANDARD, pulisci
 
 GIORNI_GIROCONTO = 3
 CAMPI_OK = ("descrizione", "categoria", "entrambi")
@@ -136,25 +137,44 @@ def segna_giroconti(df):
             df.at[m.index[0], "giro"] = True
 
 
-def classifica(cartella, frasi):
-    log = io.StringIO()
-    with contextlib.redirect_stdout(log):
-        df = carica(cartella)
+def leggi_banche(file_per_banca):
+    """file_per_banca: {chiave: (nome_originale, bytes)} con chiave in credem/directa/revolut/trade/fineco."""
+    lettori = dict(LETTORI)
+    blocchi, stato = [], []
+    with tempfile.TemporaryDirectory() as d:
+        for chiave, (nome, dati) in file_per_banca.items():
+            ext = os.path.splitext(nome)[1].lower() or ".csv"
+            p = os.path.join(d, chiave + ext)
+            with open(p, "wb") as f:
+                f.write(dati)
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    df = lettori[chiave](p)
+                df["file"] = nome
+                blocchi.append(df)
+                stato.append({"chiave": chiave, "file": nome, "righe": len(df), "errore": ""})
+            except Exception as e:
+                stato.append({"chiave": chiave, "file": nome, "righe": 0, "errore": str(e)})
+    df = pd.concat(blocchi, ignore_index=True) if blocchi else pd.DataFrame(columns=COLONNE_STANDARD)
+    return df, stato
+
+
+def classifica_df(df, frasi):
     if df.empty:
-        return df, log.getvalue()
+        return df
+    df = df.reset_index(drop=True)
     segna_giroconti(df)
-    df["cluster1"], df["cluster2"], df["conf"], df["fonte"] = "", "", 0.0, ""
-    df["tok"] = [token_riga(d) for d in df["descrizione_originale"]]
-    df["tok_cat"] = [token_riga(d) for d in df["categoria_banca"]]
+    df["cluster1"], df["cluster2"], df["fonte"] = "", "", ""
+    tok = [token_riga(d) for d in df["descrizione_originale"]]
+    tok_cat = [token_riga(d) for d in df["categoria_banca"]]
     for i, r in df.iterrows():
         if r["giro"]:
-            df.loc[i, ["cluster1", "cluster2", "conf", "fonte"]] = ["z", "transfer", 1.0, "giroconto"]
+            df.loc[i, ["cluster1", "cluster2", "fonte"]] = ["z", "transfer", "giroconto"]
             continue
-        esito = applica_regole(r["tok"], r["tok_cat"], r["importo"], r["banca"], frasi)
+        esito = applica_regole(tok[i], tok_cat[i], r["importo"], r["banca"], frasi)
         if esito:
-            df.loc[i, ["cluster1", "cluster2", "conf", "fonte"]] = [esito[0], esito[1], 1.0, "regole"]
-    df["rivedere"] = df["fonte"] == ""
-    return df.drop(columns=["tok", "tok_cat"]), log.getvalue()
+            df.loc[i, ["cluster1", "cluster2", "fonte"]] = [esito[0], esito[1], "regole"]
+    return df
 
 
 def suggerisci_frase(desc, n=2):
@@ -164,11 +184,25 @@ def suggerisci_frase(desc, n=2):
 
 
 def excel_bytes(df):
-    with tempfile.TemporaryDirectory() as d:
-        p = os.path.join(d, "spese.xlsx")
-        with contextlib.redirect_stdout(io.StringIO()):
-            salva_excel(a_template(df), p)
-        return open(p, "rb").read()
+    out = pd.DataFrame({
+        "CONTO": df["banca"], "DATA": pd.to_datetime(df["data"], errors="coerce").dt.date,
+        "IMPORTO (+/-)": pd.to_numeric(df["importo"], errors="coerce").round(2),
+        "VALUTA": df["valuta"], "CLUSTER 1": df["cluster1"], "CLUSTER 2": df["cluster2"],
+        "CLUSTER 3": "", "DESCRIZIONE": df["descrizione_originale"]})
+    out = out.sort_values("DATA", kind="stable").reset_index(drop=True)
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as w:
+        out.to_excel(w, index=False, sheet_name="spese")
+        ws = w.sheets["spese"]
+        for c in ws[1]:
+            c.font = Font(bold=True)
+        for r in range(2, len(out) + 2):
+            ws.cell(row=r, column=2).number_format = "DD/MM/YYYY"
+            ws.cell(row=r, column=3).number_format = "#,##0.00"
+        for col, w_ in zip("ABCDEFGH", (16, 12, 14, 8, 14, 14, 14, 90)):
+            ws.column_dimensions[col].width = w_
+        ws.freeze_panes = "A2"
+    return buf.getvalue()
 
 
 def riga_regola(frase, c1, c2, segno="", conto="", campo="descrizione"):
