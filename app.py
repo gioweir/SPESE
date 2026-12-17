@@ -83,22 +83,22 @@ with st.sidebar:
 BANCHE = [("credem", "Credem"), ("directa", "Directa"), ("revolut", "Revolut"),
           ("trade", "Trade Republic"), ("fineco", "Fineco")]
 
-st.subheader("1. Carica le estrazioni (una per banca)")
-cols = st.columns(len(BANCHE))
-caricati = {}
-for col, (k, nome) in zip(cols, BANCHE):
-    f = col.file_uploader(nome, type=["csv", "xlsx", "xls"], key="f_" + k)
-    if f:
-        caricati[k] = (f.name, f.getvalue())
+st.subheader("1. Carica tutte le estrazioni in un colpo solo")
+st.caption("Seleziona o trascina insieme i file di tutte le banche. Il nome di ogni file deve contenere "
+           "il nome della banca: credem, directa, revolut, trade, fineco.")
+up = st.file_uploader("Estrazioni bancarie", type=["csv", "xlsx", "xls"], accept_multiple_files=True,
+                      label_visibility="collapsed")
 
 st.subheader("2. Elabora")
-if st.button("Classifica spese e investimenti", type="primary", disabled=not caricati):
-    df, stato = motore.leggi_banche(caricati)
+if st.button("Classifica spese e investimenti", type="primary", disabled=not up):
+    files = [(f.name, f.getvalue()) for f in up]
+    df, stato = motore.leggi_banche(files)
     df = motore.classifica_df(df, R["frasi"])
     d = tempfile.mkdtemp()
-    for k, (nome, dati) in caricati.items():
-        with open(os.path.join(d, k + os.path.splitext(nome)[1].lower()), "wb") as o:
-            o.write(dati)
+    for nome, dati in files:
+        if motore.riconosci_banca(nome):
+            with open(os.path.join(d, nome), "wb") as o:
+                o.write(dati)
     inv = investimenti.elabora(d, R["ana"])
     st.session_state["ris"] = (df, stato, inv)
 
@@ -111,7 +111,7 @@ if "ris" in st.session_state:
         sub = df[df["file"] == s_["file"]] if len(df) else df
         ok = not s_["errore"]
         righe.append({
-            "Banca": nomi[s_["chiave"]], "File": s_["file"],
+            "Banca": nomi.get(s_["chiave"], "?"), "File": s_["file"],
             "Movimenti letti": s_["righe"],
             "Classificati": int((sub["fonte"] != "").sum()) if ok and len(sub) else 0,
             "Senza regola": int((sub["fonte"] == "").sum()) if ok and len(sub) else 0,
@@ -130,5 +130,5 @@ if "ris" in st.session_state:
                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         if manc:
             st.warning(f"{len(manc)} strumenti non presenti in anagrafica (colonne lasciate vuote)")
-    elif any(k in caricati for k in ("fineco", "directa", "trade")):
+    elif any(s_["chiave"] in ("fineco", "directa", "trade") for s_ in stato):
         st.warning("Investimenti: nessuna riga trovata. " + "; ".join(log_inv))

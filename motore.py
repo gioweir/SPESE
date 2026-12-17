@@ -137,14 +137,23 @@ def segna_giroconti(df):
             df.at[m.index[0], "giro"] = True
 
 
-def leggi_banche(file_per_banca):
-    """file_per_banca: {chiave: (nome_originale, bytes)} con chiave in credem/directa/revolut/trade/fineco."""
+def riconosci_banca(nome):
+    n = nome.lower()
+    return next((k for k, _ in LETTORI if k in n), None)
+
+
+def leggi_banche(files):
+    """files: lista di (nome_file, bytes). La banca si riconosce dal nome del file."""
     lettori = dict(LETTORI)
     blocchi, stato = [], []
     with tempfile.TemporaryDirectory() as d:
-        for chiave, (nome, dati) in file_per_banca.items():
-            ext = os.path.splitext(nome)[1].lower() or ".csv"
-            p = os.path.join(d, chiave + ext)
+        for i, (nome, dati) in enumerate(files):
+            chiave = riconosci_banca(nome)
+            if chiave is None:
+                stato.append({"chiave": None, "file": nome, "righe": 0,
+                              "errore": "banca non riconosciuta dal nome del file"})
+                continue
+            p = os.path.join(d, f"{i}_{chiave}" + (os.path.splitext(nome)[1].lower() or ".csv"))
             with open(p, "wb") as f:
                 f.write(dati)
             try:
