@@ -30,14 +30,35 @@ def costruisci(df_regole, df_liste, df_ana):
 def carica_da_google():
     reg = motore.leggi_csv(scarica(url_csv("Regole", 1)))
     lis = motore.leggi_csv(scarica(url_csv("Liste", 0)))
-    ana = None
+    ana, ana_err = None, ""
     try:
         a = pd.read_csv(io.StringIO(scarica(url_csv("ISIN", 1))), dtype=str)
         if {"NOME", "ISIN"} <= {str(c).strip().upper() for c in a.columns}:
             ana = a
-    except Exception:
-        pass
-    return costruisci(reg, lis, ana)
+        else:
+            ana_err = "scheda ISIN senza colonne NOME e ISIN (colonne trovate: " + ", ".join(map(str, a.columns)) + ")"
+    except Exception as e:
+        ana_err = str(e)
+    R = costruisci(reg, lis, ana)
+    R["ana_err"] = ana_err
+    return R
+
+
+def periodi(serie):
+    d = pd.to_datetime(serie, errors="coerce")
+    ordine = sorted(d.dropna().dt.to_period("M").unique())
+    etichette = [p.strftime("%m/%Y") for p in ordine]
+    return d, etichette, d.isna().any()
+
+
+def filtra_mesi(df, colonna, chiave):
+    d, etichette, senza = periodi(df[colonna])
+    scelti = st.multiselect("Mesi da esportare", etichette + (["senza data"] if senza else []),
+                            default=etichette + (["senza data"] if senza else []), key=chiave)
+    mask = d.dt.strftime("%m/%Y").isin(scelti) | (d.isna() & ("senza data" in scelti))
+    st.caption(f"{int(mask.sum())} righe su {len(df)} selezionate")
+    return df[mask]
+
 
 
 def salva_upload(files):
@@ -49,9 +70,6 @@ def salva_upload(files):
 
 
 st.set_page_config(page_title="Portale spese e investimenti", layout="wide")
-st.title("Portale spese e investimenti")
-st.caption("I file della banca vengono elaborati solo nel tuo browser: non vengono inviati ne salvati online.")
-
 with st.sidebar:
     st.subheader("Regole")
     if st.button("Ricarica da Google Sheet") or "R" not in st.session_state:
@@ -75,6 +93,10 @@ if not R:
 
 with st.sidebar:
     st.success(f"{len(R['frasi'])} regole valide, {len(R['liste']['coppie'])} combinazioni ammesse")
+    if R.get("ana") is not None:
+        st.success(f"{len(R['ana'])} strumenti in anagrafica (scheda ISIN)")
+    elif R.get("ana_err"):
+        st.warning("Anagrafica non letta: " + R["ana_err"])
     if R["errori"]:
         with st.expander(f"{len(R['errori'])} segnalazioni sulle regole", expanded=True):
             for e in R["errori"]:
@@ -112,7 +134,9 @@ with tab_s:
         if mancanti:
             st.info("Non caricati: " + ", ".join(mancanti))
         if len(df):
-            st.download_button("Scarica spese.xlsx", motore.excel_bytes(df), "spese.xlsx", XLSX)
+            sel = filtra_mesi(df, "data", "mesi_spese")
+            st.download_button("Scarica spese.xlsx", motore.excel_bytes(sel), "spese.xlsx", XLSX,
+                               disabled=sel.empty)
 
 with tab_i:
     st.caption("Carica insieme le estrazioni di Fineco, Directa e Trade Republic (nome file con fineco, directa, trade).")
@@ -137,7 +161,8 @@ with tab_i:
         if fin is None:
             st.warning("Nessuna riga di investimento trovata.")
         else:
-            st.download_button("Scarica investimenti.xlsx", investimenti.excel_bytes(fin),
-                               "investimenti.xlsx", XLSX)
+            sel = filtra_mesi(fin, "Data BUY", "mesi_inv")
+            st.download_button("Scarica investimenti.xlsx", investimenti.excel_bytes(sel),
+                               "investimenti.xlsx", XLSX, disabled=sel.empty)
             if manc:
                 st.warning(f"{len(manc)} strumenti non presenti in anagrafica: nome scritto in rosso nel file")
